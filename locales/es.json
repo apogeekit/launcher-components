@@ -48,12 +48,12 @@
   "complete.title": "Tu cuenta está lista",
   "complete.hint": "Puedes usar esta cuenta en apps compatibles con la Atmósfera.",
   "errors.title": "No pudimos completar este paso",
-  "errors.identifier": "Introduce tu identificador completo, como alice.example.com, o un DID de AT Protocol.",
-  "errors.service": "Introduce una dirección HTTPS sin nombre de usuario, contraseña, parámetros ni fragmento.",
+  "errors.identifier": "Introduce tu identificador completo, como alice.example.com.",
+  "errors.service": "Introduce una dirección HTTPS, como https://pds.example.com.",
   "errors.provider": "Este proveedor no está disponible para registrarse en esta app. Elige otro.",
   "errors.initialization": "No se pudo iniciar el cliente de autenticación. Comprueba tu conexión e inténtalo de nuevo.",
   "errors.unsupportedProvider": "El servicio de autenticación de este proveedor no está disponible o no es compatible. Inténtalo de nuevo o elige otro.",
   "errors.authorization": "No pudimos abrir tu proveedor. Comprueba tu conexión e inténtalo de nuevo.",
-  "errors.cancelled": "Se canceló el inicio de sesión. Puedes intentarlo de nuevo cuando quieras.",
+  "errors.cancelled": "Se canceló la autorización. Puedes intentarlo de nuevo cuando quieras.",
   "errors.callback": "No pudimos verificar el resultado. Empieza de nuevo para conectar."
 }

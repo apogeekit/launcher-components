@@ -234,3 +234,24 @@ test('dialogs use only the selected stylesheet across all screens', () => {
     expect(document.querySelector('dialog, style')).toBeNull()
   }
 })
+
+test('cancellation is a status on the originating form, not a validation error', async () => {
+  const node = root()
+  const flow = createLoginFlow({ providers, allowCustomService: 'origin', auth: { start: async () => {} } })
+  const stop = mountLogin(node, flow)
+  await flow.signIn('@Alice.Example')
+  flow.cancel()
+  expect(node.querySelector('input')!.value).toBe('alice.example')
+  expect(node.querySelector('[role="status"]')?.textContent).toContain('cancelled')
+  expect(node.querySelector('[aria-invalid]')).toBeNull()
+  flow.showProviders()
+  const input = node.querySelector<HTMLInputElement>('form input')!
+  input.value = 'pds.example:8443'
+  input.form!.dispatchEvent(new Event('submit', { cancelable: true }))
+  flow.cancel()
+  expect(node.querySelector<HTMLInputElement>('form input')!.value).toBe('pds.example:8443')
+  expect(node.querySelector('[aria-invalid]')).toBeNull()
+  expect(node.querySelector('button:disabled')).toBeNull()
+  stop()
+  flow.destroy()
+})

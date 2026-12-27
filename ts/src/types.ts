@@ -54,6 +54,8 @@ export interface LoginState<Result> {
   readonly view: View
   readonly busy: boolean
   readonly identifier: string
+  /** Normalized input and optional host during handoff or recovery. Never proof of identity. */
+  readonly attempt?: Omit<AuthRequest, 'signal'>
   readonly error?: ErrorKey
   readonly result?: Result
 }

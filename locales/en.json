@@ -48,12 +48,12 @@
   "complete.title": "Your account is ready",
   "complete.hint": "You can use this account in compatible Atmosphere apps.",
   "errors.title": "We could not complete this step",
-  "errors.identifier": "Enter your full handle, such as alice.example.com, or an AT Protocol DID.",
-  "errors.service": "Enter an HTTPS host address without a username, password, query, or fragment.",
+  "errors.identifier": "Enter your full handle, such as alice.example.com.",
+  "errors.service": "Enter an HTTPS host address, such as https://pds.example.com.",
   "errors.provider": "This account host is not available for signup in this app. Choose another host.",
   "errors.initialization": "The sign-in client could not start. Check your connection and try again.",
   "errors.unsupportedProvider": "This host’s sign-in service is unavailable or unsupported. Try again or choose another host.",
   "errors.authorization": "We could not open your account host. Check your connection and try again.",
-  "errors.cancelled": "Sign in was cancelled. You can try again when you are ready.",
+  "errors.cancelled": "Authorization was cancelled. You can try again when you are ready.",
   "errors.callback": "We could not verify the sign-in result. Start again to reconnect."
 }

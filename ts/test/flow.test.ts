@@ -2,6 +2,80 @@ import { expect, test, vi } from 'vitest'
 import { createLoginFlow, LauncherError, normalizeIdentifier, normalizeService, type AuthRequest } from '../src/index'
 import { providers } from '../../tests/fixtures/login-flow-cases.json'
 
+test('sign-in needs no directory and handle-only adapters never receive a DID or host URL', async () => {
+  const start = vi.fn(async () => 'verified')
+  const flow = createLoginFlow({ handleOnly: true, auth: { start } })
+  expect(flow.mode).toBe('signin')
+  flow.showProviders()
+  for (const value of ['did:web:alice.example', 'alice@example.org', 'alice.example:8443', 'https://alice.example']) {
+    await flow.signIn(value)
+    expect(flow.getState()).toMatchObject({ view: 'signin', identifier: value, error: 'errors.identifier' })
+  }
+  expect(start).not.toHaveBeenCalled()
+  await flow.signIn(' @Alice.Example ')
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({ intent: 'signin', input: 'alice.example' }))
+})
+
+test('the picker goes back to the screen that opened it, including after direct signup', async () => {
+  const flow = createLoginFlow({ providers, auth: { start: async () => {} } })
+  flow.showProviders()
+  flow.back()
+  expect(flow.getState().view).toBe('signin')
+  flow.showSignup()
+  flow.showProviders()
+  flow.back()
+  expect(flow.getState().view).toBe('intro')
+  flow.showSignIn()
+  await flow.signUp('alpha')
+  flow.cancel()
+  flow.back()
+  expect(flow.getState().view).toBe('signin')
+})
+
+test('origin-only custom signup validates before handoff and retains the address on cancellation', async () => {
+  const start = vi.fn(async () => {
+    throw new LauncherError('errors.cancelled')
+  })
+  const flow = createLoginFlow({ providers, allowCustomService: 'origin', auth: { start } })
+  flow.showProviders()
+  for (const value of [
+    'http://pds.test',
+    'me@pds.test',
+    'pds.test?',
+    'pds.test#',
+    'pds.test/path',
+    'pds.test/..',
+    'localhost',
+    'bad..test',
+    'pds.3test',
+    '127.0.0.1',
+    'pds.test:',
+    'pds.test:0',
+    'pds.test:65536',
+    'pds.test:abc',
+  ]) {
+    await flow.signUpCustom(value)
+    expect(flow.getState()).toMatchObject({ view: 'providers', error: 'errors.service' })
+  }
+  expect(start).not.toHaveBeenCalled()
+  for (const [value, input] of [
+    [' HTTPS://PDS.Example:443/ ', 'https://pds.example'],
+    ['pds.example:8443', 'https://pds.example:8443'],
+  ] as const) {
+    await flow.signUpCustom(value)
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ intent: 'signup', input }))
+    expect(flow.getState()).toMatchObject({
+      view: 'providers',
+      busy: false,
+      error: 'errors.cancelled',
+      attempt: { intent: 'signup', input },
+    })
+  }
+  const legacy = createLoginFlow({ providers, allowCustomService: true, auth: { start } })
+  await legacy.signUpCustom('https://pds.3test/entry/')
+  expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ input: 'https://pds.3test/entry' }))
+})
+
 test('signup choices enforce enabled state, strict allowlists, and no custom bypass', async () => {
   const start = vi.fn(async () => {})
   const flow = createLoginFlow({ providers, providerAllowlist: ['alpha', 'disabled'], auth: { start } })
@@ -109,4 +183,89 @@ test('signup-only and signin-only configurations do not expose the other operati
   await signin.signUp('alpha')
   expect(signin.getState().view).toBe('signin')
   expect(start).not.toHaveBeenCalled()
+})
+
+test('cancelling an open browser aborts the adapter and ignores a late result after switching accounts', async () => {
+  let resolve!: (result: string) => void
+  const promise = new Promise<string>(done => {
+    resolve = done
+  })
+  const onSuccess = vi.fn()
+  const start = vi.fn(async (request: AuthRequest) => (request.intent === 'signup' ? promise : 'new session'))
+  const flow = createLoginFlow({ providers, auth: { start }, onSuccess })
+  flow.showProviders()
+  const pending = flow.signUp('alpha')
+  flow.cancel()
+  expect(start.mock.calls[0]![0].signal.aborted).toBe(true)
+  expect(flow.getState()).toMatchObject({
+    view: 'providers',
+    busy: false,
+    error: 'errors.cancelled',
+    attempt: { provider: { id: 'alpha' } },
+  })
+  flow.back()
+  await flow.signIn('other.example')
+  resolve('old session')
+  await pending
+  expect(onSuccess).toHaveBeenCalledExactlyOnceWith('new session')
+  expect(flow.getState().attempt).toBeUndefined()
+})
+
+test('a redirect can finish in the same flow once, including after an earlier cancellation', async () => {
+  const finish = vi.fn(async () => 'verified')
+  const onSuccess = vi.fn()
+  const flow = createLoginFlow({ providers, auth: { start: async () => {}, finish }, onSuccess })
+  await flow.signUp('alpha')
+  flow.cancel()
+  await flow.finish()
+  expect(finish).not.toHaveBeenCalled()
+  await flow.signIn('@alice.example')
+  const params = new URLSearchParams('code=test')
+  await Promise.all([flow.finish(params), flow.finish(params)])
+  await flow.finish(params)
+  expect(finish).toHaveBeenCalledExactlyOnceWith(params)
+  expect(onSuccess).toHaveBeenCalledExactlyOnceWith('verified')
+})
+
+test('a deep link can finish before the system browser returns without accepting a second result', async () => {
+  let close!: (result: string) => void
+  const start = vi.fn(
+    (_request: AuthRequest) =>
+      new Promise<string>(resolve => {
+        close = resolve
+      }),
+  )
+  const finish = vi.fn(async () => 'verified')
+  const onSuccess = vi.fn()
+  const flow = createLoginFlow({ auth: { start, finish }, onSuccess })
+  const opening = flow.signIn('alice.example')
+  await flow.finish()
+  expect(flow.getState().result).toBe('verified')
+  expect(start.mock.calls[0]![0].signal.aborted).toBe(true)
+  close('late browser result')
+  await opening
+  await flow.finish()
+  expect(finish).toHaveBeenCalledOnce()
+  expect(onSuccess).toHaveBeenCalledExactlyOnceWith('verified')
+})
+
+test('host failure can be retried with a fresh start but failed verification returns to sign-in', async () => {
+  const start = vi.fn(async () => {}).mockRejectedValueOnce(new Error('unreachable'))
+  const finish = vi.fn(async () => {
+    throw new Error('private callback body')
+  })
+  const flow = createLoginFlow({ providers, auth: { start, finish } })
+  flow.showProviders()
+  await flow.signUp('beta')
+  expect(flow.getState()).toMatchObject({ error: 'errors.authorization', attempt: { provider: { id: 'beta' } } })
+  flow.retry()
+  expect(flow.getState().view).toBe('providers')
+  await flow.signUp('beta')
+  await flow.finish()
+  expect(flow.getState().error).toBe('errors.callback')
+  flow.retry()
+  await flow.finish()
+  expect(flow.getState().view).toBe('signin')
+  expect(start).toHaveBeenCalledTimes(2)
+  expect(finish).toHaveBeenCalledOnce()
 })

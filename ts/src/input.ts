@@ -14,6 +14,15 @@ export function normalizeIdentifier(input: string): string {
   return value.toLowerCase()
 }
 
+/** Parse the same domain and port on web and native, before any URL coercion. */
+export function normalizeOrigin(input: string): string {
+  const match = /^(?:https:\/\/)?([a-z0-9.-]+)(?::(\d+))?\/?$/i.exec(input.trim())
+  const domain = match?.[1]
+  const port = Number(match?.[2] ?? 443)
+  if (!domain || !isHandle(domain) || port < 1 || port > 65535) throw new LauncherError('errors.service')
+  return `https://${domain.toLowerCase()}${port === 443 ? '' : `:${port}`}`
+}
+
 export function normalizeService(input: string): string {
   try {
     const value = input.trim()

@@ -1,4 +1,4 @@
-import { normalizeIdentifier, normalizeService } from './input'
+import { isHandle, normalizeIdentifier, normalizeOrigin, normalizeService } from './input'
 import {
   LauncherError,
   type AccountProvider,
@@ -10,12 +10,15 @@ import {
 } from './types'
 
 export interface LoginFlowOptions<Result> {
-  providers: readonly AccountProvider[]
+  /** Omit for sign-in only. */
+  providers?: readonly AccountProvider[]
   /** Restricts listed signup hosts. Existing handles are discovered by OAuth. */
   providerAllowlist?: readonly string[]
   mode?: LoginMode
-  /** Explicit opt-in. Cannot be combined with a provider allowlist. */
-  allowCustomService?: boolean
+  /** For adapters that accept handles but not DIDs. */
+  handleOnly?: boolean
+  /** 'origin' uses handle syntax for the domain and allows an HTTPS port. true accepts broader service URLs. */
+  allowCustomService?: boolean | 'origin'
   auth: AuthAdapter<Result>
   onSuccess?: (result: Result) => void
 }
@@ -30,6 +33,7 @@ export interface LoginFlow<Result> {
   showSignIn(): void
   showProviders(): void
   back(): void
+  cancel(): void
   retry(): void
   signIn(identifier: string): Promise<void>
   signUp(providerId: string): Promise<void>
@@ -40,11 +44,13 @@ export interface LoginFlow<Result> {
 
 /** No DOM, routing, global state, storage, or network activity until an action runs. */
 export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): LoginFlow<Result> {
-  const mode = options.mode ?? 'both'
-  if (options.allowCustomService && options.providerAllowlist !== undefined)
+  const { allowCustomService, handleOnly, providerAllowlist } = options
+  const mode = options.mode ?? (options.providers || allowCustomService ? 'both' : 'signin')
+  if (allowCustomService && providerAllowlist !== undefined)
     throw new TypeError('Custom signup cannot bypass a provider allowlist')
   const known = new Set<string>()
-  for (const p of options.providers) {
+  const providers: AccountProvider[] = []
+  for (const p of options.providers ?? []) {
     if (
       typeof p.id !== 'string' ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.id) ||
@@ -53,63 +59,88 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
       typeof p.enabled !== 'boolean'
     )
       throw new TypeError('Invalid or duplicate provider')
-    normalizeService(p.serviceUrl)
+    const serviceUrl = normalizeService(p.serviceUrl)
     known.add(p.id)
+    if (p.enabled && (!providerAllowlist || providerAllowlist.includes(p.id)))
+      providers.push(Object.freeze({ ...p, serviceUrl }))
   }
-  for (const id of options.providerAllowlist ?? []) if (!known.has(id)) throw new TypeError(`Unknown provider: ${id}`)
-  const providers = Object.freeze(
-    options.providers
-      .filter(p => p.enabled && (!options.providerAllowlist || options.providerAllowlist.includes(p.id)))
-      .map(p => Object.freeze({ ...p, serviceUrl: normalizeService(p.serviceUrl) })),
-  )
+  for (const id of providerAllowlist ?? []) if (!known.has(id)) throw new TypeError(`Unknown provider: ${id}`)
+  const initial = mode === 'signup' ? 'intro' : 'signin'
   let state: LoginState<Result> = Object.freeze({
-    view: mode === 'signup' ? 'intro' : 'signin',
+    view: initial,
     busy: false,
     identifier: '',
   })
-  let previous: View = state.view
+  let beforeProviders: View = initial
+  let returnTo: View = initial
   let disposed = false
-  let operation = 0
+  // A new instance may be on the callback page. Each handoff can finish only once.
+  let canFinish = true
   let active: AbortController | undefined
   const listeners = new Set<() => void>()
-  function update(patch: Partial<LoginState<Result>>) {
+  function update(next: Partial<LoginState<Result>> & { view: View }) {
     if (disposed) return
-    state = Object.freeze({ ...state, ...patch })
+    if (next.view === 'intro' || next.view === 'signin') beforeProviders = next.view
+    state = Object.freeze({ busy: false, identifier: state.identifier, error: undefined, ...next })
     for (const listener of listeners) listener()
   }
   function navigate(view: View) {
-    if (!disposed && !state.busy) update({ view, error: undefined })
-  }
-  function failure(error: unknown, fallback: 'errors.authorization' | 'errors.callback') {
-    update({ view: 'error', busy: false, error: error instanceof LauncherError ? error.key : fallback })
-  }
-  async function execute(run: () => Promise<Result | void>, callback = false) {
     if (disposed || state.busy) return
-    previous = state.view === 'error' ? previous : state.view
-    const id = ++operation
-    active = new AbortController()
-    update({ busy: true, error: undefined, ...(callback ? { view: 'pending' as const } : {}) })
+    update({ view })
+  }
+  function cancel() {
+    if (!active || disposed) return
+    const controller = active
+    active = undefined
+    canFinish = false
+    controller.abort()
+    update({ view: returnTo, attempt: state.attempt, error: 'errors.cancelled' })
+  }
+  async function execute(request?: Omit<AuthRequest, 'signal'>, params?: URLSearchParams) {
+    if (disposed || (request ? state.busy : !canFinish)) return
+    // A deep link can arrive before the browser-opening promise settles.
+    canFinish = !!request && !!options.auth.finish
+    const opening = active
+    const controller = new AbortController()
+    active = controller
+    if (request) returnTo = request.intent === 'signup' ? 'providers' : 'signin'
+    else if (!state.attempt) returnTo = state.view === 'providers' ? 'providers' : initial
+    update({
+      view: request ? returnTo : 'pending',
+      busy: true,
+      identifier: request?.intent === 'signin' ? request.input : state.identifier,
+      attempt: request ? Object.freeze(request) : state.attempt,
+    })
+    opening?.abort()
+    if (active !== controller) return
     let result: Result | void
     try {
-      result = await run()
+      if (request) result = await options.auth.start({ ...request, signal: controller.signal })
+      else {
+        if (!options.auth.finish) throw new LauncherError('errors.callback')
+        result = await options.auth.finish(params)
+      }
     } catch (error) {
-      if (!disposed && id === operation) failure(error, callback ? 'errors.callback' : 'errors.authorization')
+      if (active !== controller) return
+      const key = error instanceof LauncherError ? error.key : request ? 'errors.authorization' : 'errors.callback'
+      if (key === 'errors.cancelled' || (error instanceof Error && error.name === 'AbortError')) return cancel()
+      active = undefined
+      canFinish = false
+      if (!request || key === 'errors.callback') returnTo = initial
+      update({ view: 'error', attempt: state.attempt, error: key })
       return
     }
-    if (disposed || id !== operation) return
-    if (result !== undefined) {
-      update({ view: 'complete', busy: false, result })
-      options.onSuccess?.(result)
-    }
-    // Redirect adapters remain busy until navigation; never claim success without a result.
-  }
-  function start(request: Omit<AuthRequest, 'signal'>) {
-    return execute(() => options.auth.start({ ...request, signal: active!.signal }))
+    // Redirects stay busy until a return. Popup callbacks hand off to their opener.
+    if (active !== controller || result === undefined) return
+    active = undefined
+    canFinish = false
+    update({ view: 'complete', result })
+    options.onSuccess?.(result)
   }
   return {
-    providers,
+    providers: Object.freeze(providers),
     mode,
-    allowCustomService: options.allowCustomService ?? false,
+    allowCustomService: !!allowCustomService,
     getState: () => state,
     subscribe(listener) {
       listeners.add(listener)
@@ -127,54 +158,51 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
       if (mode !== 'signin') navigate('providers')
     },
     back() {
-      navigate(mode === 'signup' || state.view === 'providers' ? 'intro' : 'signin')
+      navigate(state.view === 'providers' ? beforeProviders : initial)
     },
+    cancel,
     retry() {
-      navigate(previous === 'pending' ? (mode === 'signup' ? 'intro' : 'signin') : previous)
+      navigate(returnTo)
     },
     async signIn(identifier) {
       if (disposed || state.busy || mode === 'signup') return
       let input: string
       try {
         input = normalizeIdentifier(identifier)
-      } catch (error) {
+        if (handleOnly && !isHandle(input)) throw new LauncherError('errors.identifier')
+      } catch {
         // Validation remains beside the handle field and preserves what was typed.
-        update({ view: 'signin', identifier, error: error instanceof LauncherError ? error.key : 'errors.identifier' })
+        update({ view: 'signin', identifier, error: 'errors.identifier' })
         return
       }
-      update({ identifier: input })
-      await start({ intent: 'signin', input })
+      await execute({ intent: 'signin', input })
     },
     async signUp(providerId) {
       if (disposed || state.busy || mode === 'signin') return
       const provider = providers.find(p => p.id === providerId)
       if (!provider) {
+        returnTo = 'providers'
         update({ view: 'error', error: 'errors.provider' })
         return
       }
-      await start({ intent: 'signup', input: provider.serviceUrl, provider })
+      await execute({ intent: 'signup', input: provider.serviceUrl, provider })
     },
     async signUpCustom(service) {
-      if (disposed || state.busy || mode === 'signin' || !options.allowCustomService) return
+      if (disposed || state.busy || mode === 'signin' || !allowCustomService) return
       let input: string
       try {
-        input = normalizeService(service)
+        input = allowCustomService === 'origin' ? normalizeOrigin(service) : normalizeService(service)
       } catch {
         update({ view: 'providers', error: 'errors.service' })
         return
       }
-      await start({ intent: 'signup', input })
+      await execute({ intent: 'signup', input })
     },
-    async finish(params) {
-      await execute(() => {
-        if (!options.auth.finish) throw new LauncherError('errors.callback')
-        return options.auth.finish(params)
-      }, true)
-    },
+    finish: params => execute(undefined, params),
     destroy() {
       disposed = true
-      operation++
       active?.abort()
+      active = undefined
       listeners.clear()
     },
   }
