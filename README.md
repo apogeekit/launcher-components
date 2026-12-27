@@ -48,6 +48,18 @@ Render from `view`, `busy`, `error` and `attempt`. For a native text input, use 
 
 Your `auth.start(request)` receives the intent, normalized input, optional provider and abort signal. Return a verified result or resolve without a value for a redirect. The native app owns the system browser, deep links and cold starts.
 
+## Optional handle suggestions
+
+```ts
+import { createHandleAutocomplete } from '@apogeekit/launcher-components'
+
+const lookup = createHandleAutocomplete(appViewUrl, setSuggestions)
+lookup.search(text) // on input
+lookup.clear() // on selection, blur, submit or unmount
+```
+
+Keep one lookup per field. Your chosen AppView receives typed prefixes. A failed lookup silently clears suggestions. Always allow full handle submission through `flow.signIn()` and display its errors separately.
+
 ## Browser
 
 For browser-owned OAuth, install `@atproto/oauth-client-browser` and supply a configured client. For server-owned sessions, use your backend adapter instead.
