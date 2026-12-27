@@ -13,3 +13,4 @@ export type {
   View,
 } from './types'
 export { english, translate } from './messages'
+export { createHandleAutocomplete, type HandleSuggestion } from './suggestions'

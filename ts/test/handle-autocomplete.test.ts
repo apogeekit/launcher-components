@@ -221,6 +221,7 @@ test.each([
   ['network errors', () => Promise.reject(new TypeError('Network failure'))],
   ['HTTP errors', async () => new Response(null, { status: 503 })],
   ['invalid JSON', async () => new Response('{')],
+  ['invalid data', async () => Response.json({ actors: {} })],
 ] as const)('manual sign-in remains available after %s', async (_, respond) => {
   search.mockImplementationOnce(respond)
   const { node, input, start, flow, stop } = mount(appViewUrl)

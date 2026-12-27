@@ -4,16 +4,18 @@ import { button, element, safeLogoUrl, uniqueId } from './elements'
 import { styleComponent, type StyleOptions } from './styles'
 
 export interface ProviderPickerState {
-  sortBy: 'az' | 'za'
+  sortBy: 'az' | 'za' | 'recommended'
   regions: Set<string>
 }
 
-export function createProviderPickerState(): ProviderPickerState {
-  return { sortBy: 'az', regions: new Set() }
+export function createProviderPickerState(sortBy: ProviderPickerState['sortBy'] = 'az'): ProviderPickerState {
+  return { sortBy, regions: new Set() }
 }
 
 export interface ProviderPickerOptions extends StyleOptions {
   providers: readonly AccountProvider[]
+  /** Offer the supplied order alongside alphabetical sorting. */
+  recommended?: boolean
   onSelect: (provider: AccountProvider) => void
   t?: Translate
   state?: ProviderPickerState
@@ -24,7 +26,7 @@ export interface ProviderPickerOptions extends StyleOptions {
 /** Standalone picker. All text uses textContent; all buttons have type=button. */
 export function renderProviderPicker(doc: Document, options: ProviderPickerOptions) {
   const t = options.t ?? translate()
-  const model = options.state ?? createProviderPickerState()
+  const model = options.state ?? createProviderPickerState(options.recommended ? 'recommended' : 'az')
   const prefix = options.idPrefix ?? uniqueId()
   const providers = options.providers.filter(p => p.enabled)
   const root = element(doc, 'div', '', '', 'provider-picker')
@@ -50,6 +52,11 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
   const sort = element(doc, 'select')
   sort.id = `${prefix}-sort`
   sortLabel.htmlFor = sort.id
+  if (options.recommended || model.sortBy === 'recommended') {
+    const option = element(doc, 'option', t('providers.recommended'))
+    option.value = 'recommended'
+    sort.append(option)
+  }
   for (const order of ['az', 'za']) {
     const option = element(doc, 'option', t(order === 'az' ? 'providers.sortAZ' : 'providers.sortZA'))
     option.value = order
@@ -97,6 +104,7 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
     'secondary clear-filters',
   )
   summary.append(count, clear, toggle)
+  summary.hidden = !providers.length
 
   const cards = element(doc, 'div', '', 'providers')
   const byId = new Map<AccountProvider, HTMLButtonElement>()
@@ -132,7 +140,10 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
     if (busy) return
     const focused = doc.activeElement
     let visible = 0
-    const sorted = [...providers].sort((a, b) => (model.sortBy === 'za' ? -1 : 1) * a.name.localeCompare(b.name))
+    const sorted =
+      model.sortBy === 'recommended'
+        ? providers
+        : [...providers].sort((a, b) => (model.sortBy === 'za' ? -1 : 1) * a.name.localeCompare(b.name))
     for (const provider of sorted) {
       const card = byId.get(provider)!
       card.hidden = model.regions.size > 0 && !model.regions.has(provider.region)
@@ -151,7 +162,7 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
     empty.hidden = visible > 0
   }
   sort.onchange = () => {
-    model.sortBy = sort.value === 'za' ? 'za' : 'az'
+    model.sortBy = sort.value === 'recommended' || sort.value === 'za' ? sort.value : 'az'
     refresh()
   }
   root.append(summary, controls, cards, empty)
