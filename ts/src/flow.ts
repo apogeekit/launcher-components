@@ -50,8 +50,7 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.id) ||
       known.has(p.id) ||
       [p.name, p.description, p.region].some(value => typeof value !== 'string' || !value.trim()) ||
-      typeof p.enabled !== 'boolean' ||
-      (p.requiresInvite !== undefined && typeof p.requiresInvite !== 'boolean')
+      typeof p.enabled !== 'boolean'
     )
       throw new TypeError('Invalid or duplicate provider')
     normalizeService(p.serviceUrl)

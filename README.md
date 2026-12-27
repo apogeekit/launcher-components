@@ -5,6 +5,8 @@
 
 AT Protocol login and onboarding components. The current TypeScript implementation, under `ts/`, provides components for plain JavaScript, React, Vue, Svelte, and other browser apps. A fixed default stylesheet is used when the client supplies no styling. Includes a headless flow, accessible DOM components, and an optional official OAuth SDK adapter.
 
+**Breaking change for signup lists.** Update your registry snapshot and remove retired IDs from allowlists. The picker offers every enabled, allowed entry. Remove invite-only hosts from custom lists and drop `AccountProvider.requiresInvite` and `ProviderPickerState.invite`.
+
 ```sh
 npm install github:solimaniac/launcher-components github:solimaniac/pds-registry @atproto/oauth-client-browser
 ```
