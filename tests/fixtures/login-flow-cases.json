@@ -280,7 +280,7 @@
       ]
     },
     {
-      "id": "public-cancellation-error",
+      "id": "cancellation-restores-the-form",
       "auth": {
         "start": "error",
         "errorKey": "errors.cancelled"
@@ -293,7 +293,7 @@
         {
           "action": "expect",
           "state": {
-            "view": "error",
+            "view": "signin",
             "busy": false,
             "error": "errors.cancelled"
           },

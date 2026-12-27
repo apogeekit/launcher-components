@@ -34,12 +34,17 @@ export class LauncherError extends Error {
   }
 }
 
-export interface AuthRequest {
+export interface LoginAttempt {
   readonly intent: Intent
   /** An existing account handle/DID for signin; a host URL for signup. */
   readonly input: string
   readonly provider?: AccountProvider
+}
+
+export interface AuthRequest extends LoginAttempt {
   readonly signal: AbortSignal
+  /** Bind to this browser session's return when the adapter implements finish. */
+  readonly onReturn?: (params?: URLSearchParams) => Promise<void>
 }
 
 /** Supply the browser SDK adapter, or connect these operations to your backend. */
@@ -54,6 +59,8 @@ export interface LoginState<Result> {
   readonly view: View
   readonly busy: boolean
   readonly identifier: string
+  /** Normalized input and optional host during handoff or recovery. Never proof of identity. */
+  readonly attempt?: LoginAttempt
   readonly error?: ErrorKey
   readonly result?: Result
 }

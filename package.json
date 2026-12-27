@@ -1,7 +1,7 @@
 {
-  "name": "launcher-components",
+  "name": "@apogeekit/launcher-components",
   "version": "0.1.0-alpha.3",
-  "description": "Framework-independent AT Protocol login and onboarding components with a default stylesheet or client-provided styling.",
+  "description": "Headless AT Protocol sign-in and hosted signup for web and React Native, with optional browser components.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -56,10 +56,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/solimaniac/launcher-components.git"
+    "url": "git+https://github.com/apogeekit/launcher-components.git"
   },
-  "homepage": "https://github.com/solimaniac/launcher-components#readme",
-  "bugs": "https://github.com/solimaniac/launcher-components/issues",
+  "homepage": "https://github.com/apogeekit/launcher-components#readme",
+  "bugs": "https://github.com/apogeekit/launcher-components/issues",
   "keywords": [
     "atproto",
     "at-protocol",
@@ -95,7 +95,7 @@
     "@types/node": "^24.19.1",
     "happy-dom": "^21.0.4",
     "tsup": "^9.0.0",
-    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript": "~6.0.3",
     "typescript-native": "npm:typescript@~7.1.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.1"

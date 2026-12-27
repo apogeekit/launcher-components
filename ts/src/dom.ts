@@ -82,6 +82,11 @@ export function mountLogin<Result>(root: HTMLElement, flow: LoginFlow<Result>, o
       heading.dataset.part = 'heading'
       root.replaceChildren(...(style ? [style, heading] : [heading]))
       root.dataset.view = state.view
+      if (state.error === 'errors.cancelled') {
+        const status = text('p', state.error)
+        status.setAttribute('role', 'status')
+        root.append(status)
+      }
 
       if (state.view === 'intro') {
         root.append(text('p', options.appName ? 'intro.app' : 'intro.generic'))
@@ -115,7 +120,7 @@ export function mountLogin<Result>(root: HTMLElement, flow: LoginFlow<Result>, o
         form.append(label, input)
         if (options.appViewUrl) autocomplete = attachHandleAutocomplete(input, options.appViewUrl, t)
         form.append(hint)
-        if (state.error) {
+        if (state.error === 'errors.identifier') {
           const error = text('p', state.error)
           error.id = `${prefix}-identifier-error`
           error.setAttribute('role', 'alert')
@@ -166,7 +171,7 @@ export function mountLogin<Result>(root: HTMLElement, flow: LoginFlow<Result>, o
           hint.id = `${prefix}-service-hint`
           input.setAttribute('aria-describedby', hint.id)
           form.append(label, input, hint)
-          if (state.error) {
+          if (state.error === 'errors.service') {
             const error = text('p', state.error)
             error.id = `${prefix}-service-error`
             error.setAttribute('role', 'alert')
@@ -209,8 +214,8 @@ export function mountLogin<Result>(root: HTMLElement, flow: LoginFlow<Result>, o
       }
       options.onScreen?.(root, state.view)
       if (shouldFocus) {
-        if (state.error && state.view === 'signin') root.querySelector<HTMLInputElement>('input')?.focus()
-        else if (state.error && state.view === 'providers') root.querySelector<HTMLInputElement>('form input')?.focus()
+        const invalid = root.querySelector<HTMLInputElement>('input[aria-invalid="true"]')
+        if (invalid) invalid.focus()
         else heading.focus({ preventScroll: true })
       }
     }
