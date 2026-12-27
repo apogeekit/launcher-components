@@ -37,7 +37,8 @@ export function mountLogin<Result>(root: HTMLElement, flow: LoginFlow<Result>, o
   const t = options.t ?? translate()
   const prefix = options.idPrefix ?? uniqueId()
   const appName = options.appName ?? 'this app'
-  const pickerState = createProviderPickerState()
+  let pickerState = createProviderPickerState()
+  let recommended = false
   const original = {
     launcher: root.getAttribute('data-launcher'),
     view: root.getAttribute('data-view'),
@@ -58,7 +59,8 @@ export function mountLogin<Result>(root: HTMLElement, flow: LoginFlow<Result>, o
     if (disposed) return
     const state = flow.getState()
     const shouldFocus = last !== undefined || options.focusOnMount !== false
-    const replace = !last || last.view !== state.view || last.error !== state.error
+    const replace =
+      !last || last.view !== state.view || last.error !== state.error || last.providerStatus !== state.providerStatus
     last = state
     if (replace) {
       autocomplete?.destroy()
@@ -139,10 +141,25 @@ export function mountLogin<Result>(root: HTMLElement, flow: LoginFlow<Result>, o
         const explanation = element(doc, 'details', '', '', 'sign-in-explanation')
         explanation.append(element(doc, 'summary', t('signin.explainTitle')), text('p', 'signin.explain'))
         root.append(explanation)
+      } else if (state.view === 'providers' && state.providerStatus === 'loading') {
+        const status = text('p', 'providers.loading')
+        status.setAttribute('role', 'status')
+        root.append(
+          status,
+          button(doc, t('actions.back'), () => flow.back(), 'secondary'),
+        )
       } else if (state.view === 'providers') {
         root.append(text('p', 'providers.intro'))
+        if (!recommended && state.providerStatus === 'ready') {
+          recommended = true
+          pickerState = createProviderPickerState('recommended')
+        }
+        for (const region of pickerState.regions) {
+          if (!flow.providers.some(p => p.region === region)) pickerState.regions.delete(region)
+        }
         picker = renderProviderPicker(doc, {
           providers: flow.providers,
+          recommended,
           state: pickerState,
           t,
           idPrefix: options.idPrefix ?? prefix,

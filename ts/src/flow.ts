@@ -12,6 +12,8 @@ import {
 export interface LoginFlowOptions<Result> {
   /** Omit for sign-in only. */
   providers?: readonly AccountProvider[]
+  /** On picker entry, resolve eligible IDs in preferred order from your own backend. */
+  resolveProviders?: (signal: AbortSignal) => Promise<{ region?: string; ids: readonly string[] }>
   /** Restricts listed signup hosts. Existing handles are discovered by OAuth. */
   providerAllowlist?: readonly string[]
   mode?: LoginMode
@@ -43,29 +45,35 @@ export interface LoginFlow<Result> {
   destroy(): void
 }
 
+function serviceHost(url: string) {
+  return new URL(url).hostname.toLowerCase().replace(/\.$/, '')
+}
+
 /** No DOM, routing, global state, storage, or network activity until an action runs. */
 export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): LoginFlow<Result> {
-  const { allowCustomService, handleOnly, providerAllowlist } = options
+  const { allowCustomService, handleOnly, providerAllowlist, resolveProviders } = options
   const mode = options.mode ?? (options.providers || allowCustomService ? 'both' : 'signin')
   if (allowCustomService && providerAllowlist !== undefined)
     throw new TypeError('Custom signup cannot bypass a provider allowlist')
-  const known = new Set<string>()
-  const providers: AccountProvider[] = []
+  const directory = new Map<string, AccountProvider>()
   for (const p of options.providers ?? []) {
     if (
       typeof p.id !== 'string' ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.id) ||
-      known.has(p.id) ||
+      directory.has(p.id) ||
       [p.name, p.description, p.region].some(value => typeof value !== 'string' || !value.trim()) ||
       typeof p.enabled !== 'boolean'
     )
       throw new TypeError('Invalid or duplicate provider')
-    const serviceUrl = normalizeService(p.serviceUrl)
-    known.add(p.id)
-    if (p.enabled && (!providerAllowlist || providerAllowlist.includes(p.id)))
-      providers.push(Object.freeze({ ...p, serviceUrl }))
+    directory.set(p.id, Object.freeze({ ...p, serviceUrl: normalizeService(p.serviceUrl) }))
   }
-  for (const id of providerAllowlist ?? []) if (!known.has(id)) throw new TypeError(`Unknown provider: ${id}`)
+  for (const id of providerAllowlist ?? []) if (!directory.has(id)) throw new TypeError(`Unknown provider: ${id}`)
+  const providers = Object.freeze(
+    [...directory.values()].filter(p => p.enabled && (!providerAllowlist || providerAllowlist.includes(p.id))),
+  )
+  let selection: readonly AccountProvider[] | undefined
+  let region: string | undefined
+  let loading: AbortController | undefined
   const initial = mode === 'signup' ? 'intro' : 'signin'
   let state: LoginState<Result> = Object.freeze({
     view: initial,
@@ -81,12 +89,64 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
   function update(next: Partial<LoginState<Result>> & { view: View }) {
     if (disposed) return
     if (next.view === 'intro' || next.view === 'signin') beforeProviders = next.view
-    state = Object.freeze({ busy: false, identifier: state.identifier, error: undefined, ...next })
+    if (loading && next.providerStatus !== 'loading') {
+      const previous = loading
+      loading = undefined
+      previous.abort()
+    }
+    state = Object.freeze({
+      busy: false,
+      identifier: state.identifier,
+      error: undefined,
+      ...(selection ? { providerStatus: 'ready' as const, providerRegion: region } : {}),
+      ...next,
+    })
     for (const listener of listeners) listener()
   }
   function navigate(view: View) {
     if (disposed || state.busy) return
-    update({ view })
+    if (view === 'providers' && resolveProviders) {
+      if (!loading) void loadProviders(resolveProviders)
+    } else update({ view })
+  }
+
+  async function loadProviders(resolve: NonNullable<LoginFlowOptions<Result>['resolveProviders']>) {
+    const request = new AbortController()
+    loading = request
+    const timer = setTimeout(() => {
+      if (loading === request) update({ view: 'providers' })
+    }, 4_000)
+    request.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    update({ view: 'providers', providerStatus: 'loading' })
+    if (loading !== request) return
+    try {
+      const result = await resolve(request.signal)
+      if (loading !== request) return
+      if (Array.isArray(result.ids) && result.ids.every(id => typeof id === 'string')) {
+        // The server can narrow and reorder the local directory, never supply service URLs.
+        const ordered = [...new Set(result.ids)].flatMap(id => {
+          const provider = directory.get(id)
+          return provider && providers.includes(provider) ? [provider] : []
+        })
+        selection = Object.freeze(ordered)
+        region = typeof result.region === 'string' ? result.region : undefined
+      }
+    } catch {
+      // Retain the last selection (including an empty one), or the initial directory.
+    }
+    if (loading !== request) return
+    clearTimeout(timer)
+    loading = undefined
+    update({ view: 'providers' })
+  }
+
+  function canSignUp() {
+    return !disposed && !state.busy && mode !== 'signin' && !loading && (!resolveProviders || state.view === 'providers')
+  }
+
+  function unavailable() {
+    returnTo = 'providers'
+    update({ view: 'error', error: 'errors.provider' })
   }
   function cancel() {
     if (!active || disposed) return
@@ -143,7 +203,9 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
     options.onSuccess?.(result)
   }
   return {
-    providers: Object.freeze(providers),
+    get providers() {
+      return loading ? [] : selection ?? providers
+    },
     mode,
     allowCustomService: !!allowCustomService,
     getState: () => state,
@@ -183,23 +245,25 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
       await execute({ intent: 'signin', input })
     },
     async signUp(providerId) {
-      if (disposed || state.busy || mode === 'signin') return
-      const provider = providers.find(p => p.id === providerId)
-      if (!provider) {
-        returnTo = 'providers'
-        update({ view: 'error', error: 'errors.provider' })
-        return
-      }
+      if (!canSignUp()) return
+      const provider = (selection ?? providers).find(p => p.id === providerId)
+      if (!provider) return unavailable()
       await execute({ intent: 'signup', input: provider.serviceUrl, provider })
     },
     async signUpCustom(service) {
-      if (disposed || state.busy || mode === 'signin' || !allowCustomService) return
+      if (!canSignUp() || !allowCustomService) return
       let input: string
       try {
         input = allowCustomService === 'origin' ? normalizeOrigin(service) : normalizeService(service)
       } catch {
         update({ view: 'providers', error: 'errors.service' })
         return
+      }
+      // A different path or port cannot re-enable an excluded registry host.
+      const target = serviceHost(input)
+      for (const provider of directory.values()) {
+        if (serviceHost(provider.serviceUrl) === target && !(selection ?? providers).includes(provider))
+          return unavailable()
       }
       await execute({ intent: 'signup', input })
     },
@@ -208,6 +272,8 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
     },
     destroy() {
       disposed = true
+      loading?.abort()
+      loading = undefined
       active?.abort()
       active = undefined
       listeners.clear()

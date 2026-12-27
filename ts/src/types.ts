@@ -59,6 +59,9 @@ export interface LoginState<Result> {
   readonly view: View
   readonly busy: boolean
   readonly identifier: string
+  /** Optional first-party signup recommendations, independent of authentication. */
+  readonly providerStatus?: 'loading' | 'ready'
+  readonly providerRegion?: string
   /** Normalized input and optional host during handoff or recovery. Never proof of identity. */
   readonly attempt?: LoginAttempt
   readonly error?: ErrorKey

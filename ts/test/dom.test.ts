@@ -255,3 +255,37 @@ test('cancellation is a status on the originating form, not a validation error',
   stop()
   flow.destroy()
 })
+
+test('the picker preserves recommendations, allows a sort override and still offers an unlisted host when all are down', async () => {
+  const node = root()
+  const resolveProviders = vi
+    .fn()
+    .mockResolvedValueOnce({ ids: ['beta', 'alpha'] })
+    .mockResolvedValue({ ids: [] })
+  const start = vi.fn(async () => {})
+  const flow = createLoginFlow({ providers, resolveProviders, allowCustomService: 'origin', auth: { start } })
+  const stop = mountLogin(node, flow)
+  flow.showProviders()
+  expect(node.querySelector('[role="status"]')?.textContent).toContain('Checking')
+  expect(node.querySelector('button')!.disabled).toBe(false)
+  await Promise.resolve()
+  const ids = () => [...node.querySelectorAll<HTMLElement>('[data-provider]')].map(n => n.dataset.provider)
+  expect(ids()).toEqual(['beta', 'alpha'])
+  const sort = node.querySelector('select')!
+  expect(sort.value).toBe('recommended')
+  sort.value = 'az'
+  sort.dispatchEvent(new Event('change'))
+  expect(ids()).toEqual(['alpha', 'beta'])
+  sort.value = 'recommended'
+  sort.dispatchEvent(new Event('change'))
+  expect(ids()).toEqual(['beta', 'alpha'])
+  flow.back()
+  flow.showProviders()
+  await Promise.resolve()
+  expect(ids()).toEqual([])
+  node.querySelector<HTMLInputElement>('form input')!.value = 'other.example'
+  node.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ input: 'https://other.example' }))
+  stop()
+  flow.destroy()
+})
