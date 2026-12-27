@@ -8,8 +8,7 @@
       "serviceUrl": "https://alpha.test",
       "description": "A community host.",
       "region": "Canada",
-      "enabled": true,
-      "requiresInvite": false
+      "enabled": true
     },
     {
       "id": "beta",
@@ -17,8 +16,7 @@
       "serviceUrl": "https://beta.test",
       "description": "Another host.",
       "region": "European Union",
-      "enabled": true,
-      "requiresInvite": true
+      "enabled": true
     },
     {
       "id": "gamma",

@@ -81,7 +81,7 @@ test('full-screen dialogs expose presentation and restore the opener after closi
   flow.destroy()
 })
 
-test('provider selection preserves filtering, never submits a parent form, and safely renders text', () => {
+test('provider selection never submits a parent form and safely renders text', () => {
   const page = root()
   const selected = vi.fn()
   const picker = renderProviderPicker(document, {
@@ -97,15 +97,33 @@ test('provider selection preserves filtering, never submits a parent form, and s
   expect(page.textContent).toContain('<script>steal()</script>')
   expect(page.querySelector('[data-provider="disabled"]')).toBeNull()
   for (const b of page.querySelectorAll('button')) expect(b.type).toBe('button')
-  const invite = page.querySelectorAll('select')[0]!
-  invite.value = 'required'
-  invite.dispatchEvent(new Event('change'))
-  expect([...page.querySelectorAll<HTMLElement>('.provider:not([hidden])')].map(n => n.dataset.provider)).toEqual([
-    'beta',
-  ])
-  page.querySelector<HTMLButtonElement>('.clear-filters')!.click()
   page.querySelector<HTMLButtonElement>('[data-provider="alpha"]')!.click()
   expect(selected).toHaveBeenCalledWith(providers[0])
+})
+
+test('all enabled hosts are selectable by default and clearing regions keeps the sort order', () => {
+  const page = root()
+  const onSelect = vi.fn()
+  page.append(renderProviderPicker(document, { providers, onSelect }).element)
+  const visible = () =>
+    [...page.querySelectorAll<HTMLElement>('[data-provider]:not([hidden])')].map(n => n.dataset.provider)
+  const clear = page.querySelector<HTMLButtonElement>('.clear-filters')!
+  expect(visible()).toEqual(['alpha', 'beta', 'gamma'])
+  expect(clear.hidden).toBe(true)
+  page.querySelector<HTMLButtonElement>('[data-provider="beta"]')!.click()
+  expect(onSelect).toHaveBeenCalledWith(providers[1])
+
+  page.querySelector<HTMLButtonElement>('.provider-toggle')!.click()
+  const sort = page.querySelector('select')!
+  sort.value = 'za'
+  sort.dispatchEvent(new Event('change'))
+  page.querySelector<HTMLInputElement>('input[value="Canada"]')!.click()
+  expect(visible()).toEqual(['gamma', 'alpha'])
+  expect(clear.hidden).toBe(false)
+  clear.click()
+  expect(visible()).toEqual(['gamma', 'beta', 'alpha'])
+  expect(document.activeElement).toBe(sort)
+  expect(clear.hidden).toBe(true)
 })
 
 test('busy controls block duplicate selection and recover without leaking library errors', async () => {

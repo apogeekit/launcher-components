@@ -6,11 +6,10 @@ import { styleComponent, type StyleOptions } from './styles'
 export interface ProviderPickerState {
   sortBy: 'az' | 'za'
   regions: Set<string>
-  invite: 'all' | 'none' | 'required'
 }
 
 export function createProviderPickerState(): ProviderPickerState {
-  return { sortBy: 'az', regions: new Set(), invite: 'none' }
+  return { sortBy: 'az', regions: new Set() }
 }
 
 export interface ProviderPickerOptions extends StyleOptions {
@@ -46,40 +45,18 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
   toggle.setAttribute('aria-expanded', 'false')
   toggle.setAttribute('aria-controls', controls.id)
 
-  function dropdown(suffix: string, label: string, entries: [string, string][], value: string) {
-    const field = element(doc, 'div', '', 'provider-field')
-    const text = element(doc, 'label', label)
-    const select = element(doc, 'select')
-    select.id = `${prefix}-${suffix}`
-    text.htmlFor = select.id
-    for (const [id, name] of entries) {
-      const option = element(doc, 'option', name)
-      option.value = id
-      select.append(option)
-    }
-    select.value = value
-    field.append(text, select)
-    return { field, select }
+  const sortField = element(doc, 'div', '', 'provider-field')
+  const sortLabel = element(doc, 'label', t('providers.sortBy'))
+  const sort = element(doc, 'select')
+  sort.id = `${prefix}-sort`
+  sortLabel.htmlFor = sort.id
+  for (const order of ['az', 'za']) {
+    const option = element(doc, 'option', t(order === 'az' ? 'providers.sortAZ' : 'providers.sortZA'))
+    option.value = order
+    sort.append(option)
   }
-  const invites = dropdown(
-    'invites',
-    t('providers.inviteFilter'),
-    [
-      ['all', t('providers.inviteAny')],
-      ['none', t('providers.inviteNone')],
-      ['required', t('providers.inviteRequired')],
-    ],
-    model.invite,
-  )
-  const sort = dropdown(
-    'sort',
-    t('providers.sortBy'),
-    [
-      ['az', t('providers.sortAZ')],
-      ['za', t('providers.sortZA')],
-    ],
-    model.sortBy,
-  )
+  sort.value = model.sortBy
+  sortField.append(sortLabel, sort)
   const regions = element(doc, 'fieldset', '', 'provider-regions')
   regions.append(element(doc, 'legend', t('providers.regions')))
   const regionChoices = element(doc, 'div', '', 'region-choices')
@@ -101,7 +78,7 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
   regionHint.id = `${prefix}-region-hint`
   regions.setAttribute('aria-describedby', regionHint.id)
   regions.append(regionChoices, regionHint)
-  controls.append(invites.field, sort.field, regions)
+  controls.append(sortField, regions)
 
   const summary = element(doc, 'div', '', 'provider-summary')
   const count = element(doc, 'p')
@@ -112,11 +89,9 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
     t('providers.clearFilters'),
     () => {
       model.regions.clear()
-      model.invite = 'all'
-      invites.select.value = 'all'
       for (const input of regionChoices.querySelectorAll('input')) input.checked = false
-      if (controls.hidden) toggle.focus()
-      else invites.select.focus()
+      const target = controls.hidden ? toggle : sort
+      target.focus()
       refresh()
     },
     'secondary clear-filters',
@@ -129,8 +104,7 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
     const card = button(doc, '', () => options.onSelect(provider), 'provider')
     card.dataset.part = 'provider'
     card.dataset.provider = provider.id
-    const choose = t('providers.choose', { name: provider.name })
-    card.setAttribute('aria-label', provider.requiresInvite ? `${choose}. ${t('providers.inviteRequired')}` : choose)
+    card.setAttribute('aria-label', t('providers.choose', { name: provider.name }))
     const logoUrl = safeLogoUrl(options.logoUrl?.(provider))
     if (logoUrl) {
       const image = element(doc, 'img')
@@ -146,7 +120,6 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
     card.setAttribute('aria-describedby', `${region.id} ${description.id}`)
     const details = element(doc, 'span', '', 'provider-details')
     details.append(element(doc, 'strong', provider.name), region, description)
-    if (provider.requiresInvite) details.append(element(doc, 'span', t('providers.inviteRequired'), 'invite-required'))
     card.append(details)
     byId.set(provider, card)
     cards.append(card)
@@ -162,16 +135,13 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
     const sorted = [...providers].sort((a, b) => (model.sortBy === 'za' ? -1 : 1) * a.name.localeCompare(b.name))
     for (const provider of sorted) {
       const card = byId.get(provider)!
-      card.hidden =
-        (model.regions.size > 0 && !model.regions.has(provider.region)) ||
-        (model.invite === 'required' && provider.requiresInvite !== true) ||
-        (model.invite === 'none' && provider.requiresInvite === true)
+      card.hidden = model.regions.size > 0 && !model.regions.has(provider.region)
       if (!card.hidden) visible++
       cards.append(card)
     }
     if (focused instanceof HTMLElement && cards.contains(focused) && !focused.hidden)
       focused.focus({ preventScroll: true })
-    const activeFilters = model.regions.size + Number(model.invite !== 'all')
+    const activeFilters = model.regions.size
     count.textContent = t('providers.results', { count: visible, total: providers.length })
     count.hidden = !activeFilters
     clear.hidden = !activeFilters
@@ -180,12 +150,8 @@ export function renderProviderPicker(doc: Document, options: ProviderPickerOptio
       : t('providers.filterSort')
     empty.hidden = visible > 0
   }
-  invites.select.onchange = () => {
-    model.invite = invites.select.value as ProviderPickerState['invite']
-    refresh()
-  }
-  sort.select.onchange = () => {
-    model.sortBy = sort.select.value as ProviderPickerState['sortBy']
+  sort.onchange = () => {
+    model.sortBy = sort.value === 'za' ? 'za' : 'az'
     refresh()
   }
   root.append(summary, controls, cards, empty)

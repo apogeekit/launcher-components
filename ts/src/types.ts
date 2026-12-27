@@ -19,7 +19,6 @@ export interface AccountProvider {
   readonly description: string
   readonly region: string
   readonly enabled: boolean
-  readonly requiresInvite?: boolean
   readonly logo?: string
 }
 

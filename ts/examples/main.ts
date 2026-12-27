@@ -10,16 +10,14 @@ const providers: AccountProvider[] = [
     description: 'An example host for testing account creation.',
     region: 'Canada',
     enabled: true,
-    requiresInvite: false,
   },
   {
-    id: 'invited',
-    name: 'Invite host',
-    serviceUrl: 'https://invited.example',
-    description: 'An example host that requires an invitation.',
+    id: 'independent',
+    name: 'Independent host',
+    serviceUrl: 'https://independent.example',
+    description: 'An example host in another region.',
     region: 'European Union',
     enabled: true,
-    requiresInvite: true,
   },
 ]
 
