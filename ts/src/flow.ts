@@ -3,7 +3,7 @@ import {
   LauncherError,
   type AccountProvider,
   type AuthAdapter,
-  type AuthRequest,
+  type LoginAttempt,
   type LoginState,
   type LoginMode,
   type View,
@@ -38,6 +38,7 @@ export interface LoginFlow<Result> {
   signIn(identifier: string): Promise<void>
   signUp(providerId: string): Promise<void>
   signUpCustom(service: string): Promise<void>
+  /** For a new instance on a callback route. Live handoffs use the request's onReturn. */
   finish(params?: URLSearchParams): Promise<void>
   destroy(): void
 }
@@ -74,8 +75,7 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
   let beforeProviders: View = initial
   let returnTo: View = initial
   let disposed = false
-  // A new instance may be on the callback page. Each handoff can finish only once.
-  let canFinish = true
+  let fresh = true
   let active: AbortController | undefined
   const listeners = new Set<() => void>()
   function update(next: Partial<LoginState<Result>> & { view: View }) {
@@ -92,14 +92,12 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
     if (!active || disposed) return
     const controller = active
     active = undefined
-    canFinish = false
     controller.abort()
     update({ view: returnTo, attempt: state.attempt, error: 'errors.cancelled' })
   }
-  async function execute(request?: Omit<AuthRequest, 'signal'>, params?: URLSearchParams) {
-    if (disposed || (request ? state.busy : !canFinish)) return
-    // A deep link can arrive before the browser-opening promise settles.
-    canFinish = !!request && !!options.auth.finish
+  async function execute(request?: LoginAttempt, params?: URLSearchParams) {
+    if (disposed) return
+    fresh = false
     const opening = active
     const controller = new AbortController()
     active = controller
@@ -115,8 +113,17 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
     if (active !== controller) return
     let result: Result | void
     try {
-      if (request) result = await options.auth.start({ ...request, signal: controller.signal })
-      else {
+      if (request) {
+        // A late deep link must never abort a newer browser session.
+        const onReturn = async (response?: URLSearchParams) => {
+          if (active === controller) await execute(undefined, response)
+        }
+        result = await options.auth.start({
+          ...request,
+          signal: controller.signal,
+          ...(options.auth.finish ? { onReturn } : {}),
+        })
+      } else {
         if (!options.auth.finish) throw new LauncherError('errors.callback')
         result = await options.auth.finish(params)
       }
@@ -125,7 +132,6 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
       const key = error instanceof LauncherError ? error.key : request ? 'errors.authorization' : 'errors.callback'
       if (key === 'errors.cancelled' || (error instanceof Error && error.name === 'AbortError')) return cancel()
       active = undefined
-      canFinish = false
       if (!request || key === 'errors.callback') returnTo = initial
       update({ view: 'error', attempt: state.attempt, error: key })
       return
@@ -133,7 +139,6 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
     // Redirects stay busy until a return. Popup callbacks hand off to their opener.
     if (active !== controller || result === undefined) return
     active = undefined
-    canFinish = false
     update({ view: 'complete', result })
     options.onSuccess?.(result)
   }
@@ -198,7 +203,9 @@ export function createLoginFlow<Result>(options: LoginFlowOptions<Result>): Logi
       }
       await execute({ intent: 'signup', input })
     },
-    finish: params => execute(undefined, params),
+    async finish(params) {
+      if (fresh) await execute(undefined, params)
+    },
     destroy() {
       disposed = true
       active?.abort()

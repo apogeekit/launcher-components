@@ -46,7 +46,7 @@ export function useLoginState<T>(flow: LoginFlow<T>) {
 
 Render from `view`, `busy`, `error` and `attempt`. For a native text input, use `onSubmitEditing={({ nativeEvent }) => flow.signIn(nativeEvent.text)}`.
 
-Your `auth.start({ intent, input, provider, signal })` returns a verified result or resolves without a value for a redirect. The native app owns the system browser, deep links and cold starts. The session owner verifies the return.
+Your `auth.start(request)` receives the intent, normalized input, optional provider and abort signal. Return a verified result or resolve without a value for a redirect. The native app owns the system browser, deep links and cold starts.
 
 ## Browser
 
@@ -69,7 +69,9 @@ export function mount(root: HTMLElement, client: BrowserOAuthClient) {
 
 ## Return and recovery
 
-Call `flow.finish()` once on the callback route. Restore only validated app context after a reload. Read `flow.getState().result` on completion. Identify accounts by verified DID even if handle lookup fails. Unmount the UI and call `flow.destroy()` on teardown.
+If your adapter implements `finish`, bind `request.onReturn` to that specific browser session in `start`. Call it with the matching return parameters. Cancelled or superseded callbacks are ignored. On a fresh callback page or cold start, call `flow.finish()` once. The session owner must verify every return.
+
+Read `flow.getState().result` on completion. Identify accounts by verified DID even if handle lookup fails. Unmount the UI and call `flow.destroy()` on teardown.
 
 **Migration** — Use scoped imports and a current registry. Drop invite-only entries, retired allowlist IDs, `requiresInvite` and picker `invite` state. Back follows the route into the picker. Cancellation via `flow.cancel()` or `throw new LauncherError('errors.cancelled')` restores the form with a status. `flow.retry()` returns to a form without replaying a callback.
 

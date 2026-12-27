@@ -211,18 +211,28 @@ test('cancelling an open browser aborts the adapter and ignores a late result af
   expect(flow.getState().attempt).toBeUndefined()
 })
 
-test('a redirect can finish in the same flow once, including after an earlier cancellation', async () => {
+test('only the current browser return can interrupt a new handoff after cancellation', async () => {
+  const start = vi.fn(async (_request: AuthRequest) => {})
   const finish = vi.fn(async () => 'verified')
   const onSuccess = vi.fn()
-  const flow = createLoginFlow({ providers, auth: { start: async () => {}, finish }, onSuccess })
-  await flow.signUp('alpha')
+  const flow = createLoginFlow({ auth: { start, finish }, onSuccess })
+  await flow.signIn('alice.example')
+  const [alice] = start.mock.calls[0]!
   flow.cancel()
-  await flow.finish()
+  await flow.signIn('bob.example')
+  const [bob] = start.mock.calls[1]!
+  const current = flow.getState()
+  const stale = new URLSearchParams('code=cancelled')
+  await flow.finish(stale)
+  expect(flow.getState()).toBe(current)
+  await alice.onReturn!(stale)
+  expect(flow.getState()).toBe(current)
+  expect(bob.signal.aborted).toBe(false)
   expect(finish).not.toHaveBeenCalled()
-  await flow.signIn('@alice.example')
-  const params = new URLSearchParams('code=test')
-  await Promise.all([flow.finish(params), flow.finish(params)])
-  await flow.finish(params)
+
+  const params = new URLSearchParams('code=current')
+  await Promise.all([bob.onReturn!(params), bob.onReturn!(params)])
+  await bob.onReturn!(params)
   expect(finish).toHaveBeenCalledExactlyOnceWith(params)
   expect(onSuccess).toHaveBeenCalledExactlyOnceWith('verified')
 })
@@ -239,7 +249,7 @@ test('a deep link can finish before the system browser returns without accepting
   const onSuccess = vi.fn()
   const flow = createLoginFlow({ auth: { start, finish }, onSuccess })
   const opening = flow.signIn('alice.example')
-  await flow.finish()
+  await start.mock.calls[0]![0].onReturn!()
   expect(flow.getState().result).toBe('verified')
   expect(start.mock.calls[0]![0].signal.aborted).toBe(true)
   close('late browser result')
@@ -250,7 +260,7 @@ test('a deep link can finish before the system browser returns without accepting
 })
 
 test('host failure can be retried with a fresh start but failed verification returns to sign-in', async () => {
-  const start = vi.fn(async () => {}).mockRejectedValueOnce(new Error('unreachable'))
+  const start = vi.fn(async (_request: AuthRequest) => {}).mockRejectedValueOnce(new Error('unreachable'))
   const finish = vi.fn(async () => {
     throw new Error('private callback body')
   })
@@ -261,7 +271,7 @@ test('host failure can be retried with a fresh start but failed verification ret
   flow.retry()
   expect(flow.getState().view).toBe('providers')
   await flow.signUp('beta')
-  await flow.finish()
+  await start.mock.calls[1]![0].onReturn!()
   expect(flow.getState().error).toBe('errors.callback')
   flow.retry()
   await flow.finish()
